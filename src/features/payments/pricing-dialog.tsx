@@ -1,5 +1,6 @@
 import * as React from "react"
-import { ArrowRight, Check, Copy, Crown, ShieldCheck, Smartphone } from "lucide-react"
+import { AlertCircle, ArrowRight, Check, Clock, Copy, Crown, ShieldCheck, Smartphone } from "lucide-react"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -15,7 +16,7 @@ import { PlanFeatures } from "./plan-features"
 import { PAYMENT_PLANS } from "./types"
 
 export function PricingDialog() {
-  const { user, isPricingModalOpen, closePricingModal, openAuthModal, refreshUser } = useAuth()
+  const { user, isPricingModalOpen, closePricingModal, openAuthModal, paymentState, refreshPayments } = useAuth()
   const { t, isBangla, formatBDT, formatNumber } = useLanguage()
 
   const [config, setConfig] = React.useState<PaymentConfig | null>(null)
@@ -28,14 +29,17 @@ export function PricingDialog() {
   React.useEffect(() => {
     if (isPricingModalOpen) {
       getPaymentConfigFn().then(setConfig).catch(console.error)
+      if (user) void refreshPayments()
     }
-  }, [isPricingModalOpen])
+  }, [isPricingModalOpen, user, refreshPayments])
 
-  const bkashNumber = config?.bkashNumber || "01784912345"
-  const amountToPay = selectedPlan === "lifetime" ? 100 : 20
+  // null until the config loads, and when the owner has not set a number: no payments then.
+  const bkashNumber = config?.bkashNumber ?? null
+  const amountToPay = PAYMENT_PLANS.find((p) => p.id === selectedPlan)!.priceBdt
   const planName = selectedPlan === "lifetime" ? t.pricing.planLifetimeName : t.pricing.planMonthlyName
 
   const handleCopyNumber = () => {
+    if (!bkashNumber) return
     navigator.clipboard.writeText(bkashNumber)
     setCopiedNumber(true)
     toast.success(t.pricing.numberCopied)
@@ -52,30 +56,24 @@ export function PricingDialog() {
     }
 
     const cleanTrx = trxId.trim().toUpperCase()
-    if (!cleanTrx || cleanTrx.length < 8) {
+    if (!/^[A-Z0-9]{8,14}$/.test(cleanTrx)) {
       toast.error(t.pricing.badTrx)
       return
     }
 
     setIsVerifying(true)
     try {
-      const res = await verifyBkashTrxFn({
+      await verifyBkashTrxFn({
         data: {
           planType: selectedPlan,
           trxId: cleanTrx,
           senderNumber: senderNumber.trim(),
         },
       })
-
-      if (res.success) {
-        toast.success(res.message)
-        await refreshUser()
-        closePricingModal()
-        setTrxId("")
-        setSenderNumber("")
-      } else {
-        toast.error(res.error || t.pricing.verifyFailed)
-      }
+      toast.success(t.pricing.submitted)
+      setTrxId("")
+      setSenderNumber("")
+      await refreshPayments()
     } catch (err: unknown) {
       toast.error(err instanceof Error ? err.message : t.pricing.verifyFailed)
     } finally {
@@ -153,24 +151,39 @@ export function PricingDialog() {
             </Badge>
           </div>
 
-          <div className="flex flex-col gap-2.5 rounded-lg border border-border bg-primary/5 p-3.5 text-xs">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <span className="block text-muted-foreground">{t.pricing.bkashNumberLabel}</span>
-                <span className="num text-base font-bold tracking-wider">{bkashNumber}</span>
+          {config && !bkashNumber ? (
+            <Alert variant="destructive">
+              <AlertCircle />
+              <AlertDescription>{t.pricing.unavailable}</AlertDescription>
+            </Alert>
+          ) : (
+            <div className="flex flex-col gap-2.5 rounded-lg border border-border bg-primary/5 p-3.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <span className="block text-muted-foreground">{t.pricing.bkashNumberLabel}</span>
+                  <span className="num text-base font-bold tracking-wider">{bkashNumber ?? "…"}</span>
+                </div>
+                <Button type="button" variant="outline" size="sm" onClick={handleCopyNumber} disabled={!bkashNumber}>
+                  {copiedNumber ? <Check /> : <Copy />}
+                  <span>{copiedNumber ? t.common.copied : t.pricing.copyNumber}</span>
+                </Button>
               </div>
-              <Button type="button" variant="outline" size="sm" onClick={handleCopyNumber}>
-                {copiedNumber ? <Check /> : <Copy />}
-                <span>{copiedNumber ? t.common.copied : t.pricing.copyNumber}</span>
-              </Button>
-            </div>
 
-            <ol className="list-inside list-decimal space-y-1 border-t border-border pt-2 text-muted-foreground">
-              <li>{t.pricing.stepOpen}</li>
-              <li>{t.pricing.stepSend.replace("{amount}", formatBDT(amountToPay))}</li>
-              <li>{t.pricing.stepPaste}</li>
-            </ol>
-          </div>
+              <ol className="list-inside list-decimal space-y-1 border-t border-border pt-2 text-muted-foreground">
+                <li>{t.pricing.stepOpen}</li>
+                <li>{t.pricing.stepSend.replace("{amount}", formatBDT(amountToPay))}</li>
+                <li>{t.pricing.stepPaste}</li>
+              </ol>
+            </div>
+          )}
+
+          {user && paymentState === "rejected" && (
+            <Alert variant="destructive">
+              <AlertCircle />
+              <AlertTitle>{t.pricing.rejectedTitle}</AlertTitle>
+              <AlertDescription>{t.pricing.rejectedBody}</AlertDescription>
+            </Alert>
+          )}
 
           {/* Verification Form */}
           {!user ? (
@@ -187,6 +200,12 @@ export function PricingDialog() {
                 <ArrowRight />
               </Button>
             </div>
+          ) : paymentState === "pending" ? (
+            <Alert>
+              <Clock />
+              <AlertTitle>{t.pricing.pendingTitle}</AlertTitle>
+              <AlertDescription>{t.pricing.pendingBody}</AlertDescription>
+            </Alert>
           ) : (
             <Form onSubmit={handleVerifyPayment} className="flex flex-col gap-3">
               <div className="grid gap-2.5 sm:grid-cols-2">
@@ -217,7 +236,7 @@ export function PricingDialog() {
                 </div>
               </div>
 
-              <Button type="submit" size="lg" disabled={isVerifying || !trxId.trim()} className="w-full whitespace-normal">
+              <Button type="submit" size="lg" disabled={isVerifying || !trxId.trim() || !bkashNumber} className="w-full whitespace-normal">
                 {isVerifying ? (
                   <span>{t.pricing.verifyingBtn}</span>
                 ) : (

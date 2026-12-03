@@ -73,9 +73,18 @@ CREATE TABLE IF NOT EXISTS payments (
   amount_bdt REAL NOT NULL,
   sender_number TEXT,
   trx_id TEXT UNIQUE NOT NULL,
-  status TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'approved',
   verified_at TEXT NOT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  reviewed_at TEXT,
+  reviewed_by TEXT,
+  amount_expected REAL
+);
+
+CREATE TABLE IF NOT EXISTS rate_limits (
+  key TEXT PRIMARY KEY,
+  count INTEGER NOT NULL,
+  window_start INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS nesco_bridge (
@@ -92,6 +101,32 @@ CREATE INDEX IF NOT EXISTS idx_snapshots_date ON snapshots(snapshot_date);
 CREATE INDEX IF NOT EXISTS idx_payments_user_id ON payments(user_id);
 CREATE INDEX IF NOT EXISTS idx_payments_trx_id ON payments(trx_id);
 `
+
+// ALTERs for databases created before a column existed; each fails harmlessly once the column is there.
+const COLUMN_MIGRATIONS = [
+  "ALTER TABLE users ADD COLUMN subscription_tier TEXT DEFAULT 'free'",
+  "ALTER TABLE users ADD COLUMN subscription_expires_at TEXT",
+  "ALTER TABLE users ADD COLUMN subscription_started_at TEXT",
+  "ALTER TABLE payments ADD COLUMN reviewed_at TEXT",
+  "ALTER TABLE payments ADD COLUMN reviewed_by TEXT",
+  "ALTER TABLE payments ADD COLUMN amount_expected REAL",
+]
+
+/** Creates missing tables and columns. Safe to run any number of times. */
+export async function migrate(client: Client): Promise<void> {
+  try {
+    await client.executeMultiple(SCHEMA_SQL)
+  } catch (err) {
+    console.warn("Base schema executeMultiple warning:", err)
+  }
+  for (const sql of COLUMN_MIGRATIONS) {
+    try {
+      await client.execute(sql)
+    } catch {}
+  }
+  // Payments from before manual review ('completed') were granted at once; they stay granted.
+  await client.execute("UPDATE payments SET status = 'approved' WHERE status NOT IN ('pending', 'approved', 'rejected')")
+}
 
 export async function getDatabase(): Promise<Client> {
   if (!dbInstance) {
@@ -116,24 +151,7 @@ export async function getDatabase(): Promise<Client> {
   }
 
   if (!initPromise) {
-    initPromise = (async () => {
-      try {
-        await dbInstance.executeMultiple(SCHEMA_SQL)
-      } catch (err) {
-        console.warn("Base schema executeMultiple warning:", err)
-      }
-
-      // Safe column migrations for existing databases
-      try {
-        await dbInstance.execute("ALTER TABLE users ADD COLUMN subscription_tier TEXT DEFAULT 'free'")
-      } catch {}
-      try {
-        await dbInstance.execute("ALTER TABLE users ADD COLUMN subscription_expires_at TEXT")
-      } catch {}
-      try {
-        await dbInstance.execute("ALTER TABLE users ADD COLUMN subscription_started_at TEXT")
-      } catch {}
-    })().catch((err) => {
+    initPromise = migrate(dbInstance).catch((err) => {
       console.error("Database schema initialization error:", err)
       initPromise = null
     })

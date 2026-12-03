@@ -52,7 +52,7 @@ export function AuthDialog() {
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault()
     setErrorMsg(null)
-    if (registerPass.length < 6) {
+    if (registerPass.length < 8) {
       setErrorMsg(t.auth.passwordShort)
       return
     }

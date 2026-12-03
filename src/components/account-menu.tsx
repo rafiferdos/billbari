@@ -1,5 +1,7 @@
-import { ChevronDown, Crown, LogOut, UserRound } from "lucide-react"
+import { useNavigate } from "@tanstack/react-router"
+import { AlertCircle, ChevronDown, Clock, Crown, LogOut, ShieldCheck, UserRound } from "lucide-react"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -20,11 +22,30 @@ function usePlanLabel() {
   return user?.subscriptionTier === "lifetime" ? t.nav.premiumUnlimited : t.nav.membershipStatus
 }
 
+/** A pending or rejected payment, shown under the plan so the buyer knows where it stands. */
+function PaymentBadge() {
+  const { paymentState } = useAuth()
+  const { t } = useLanguage()
+  if (!paymentState) return null
+  return paymentState === "pending" ? (
+    <Badge variant="secondary">
+      <Clock />
+      {t.nav.paymentPending}
+    </Badge>
+  ) : (
+    <Badge variant="destructive" className="h-auto whitespace-normal">
+      <AlertCircle />
+      {t.nav.paymentRejected}
+    </Badge>
+  )
+}
+
 /** Header account control: the avatar dropdown, or the sign-in button. */
 export function AccountMenu() {
-  const { user, isPremium, openAuthModal, openPricingModal, logout } = useAuth()
+  const { user, isPremium, openAuthModal, openPricingModal, logout, paymentState } = useAuth()
   const { t } = useLanguage()
   const planLabel = usePlanLabel()
+  const navigate = useNavigate()
 
   if (!user) {
     return (
@@ -70,10 +91,17 @@ export function AccountMenu() {
           </DropdownMenuLabel>
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={openPricingModal}>
+        <DropdownMenuItem onClick={openPricingModal} className={paymentState ? "flex-wrap" : undefined}>
           <Crown className="text-warning" />
           <span>{planLabel}</span>
+          <PaymentBadge />
         </DropdownMenuItem>
+        {user.isAdmin && (
+          <DropdownMenuItem onClick={() => navigate({ to: "/admin" })}>
+            <ShieldCheck />
+            <span>{t.nav.admin}</span>
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" onClick={() => logout()}>
           <LogOut />
@@ -89,6 +117,7 @@ export function AccountActions({ onDone }: { onDone: () => void }) {
   const { user, openAuthModal, openPricingModal, logout } = useAuth()
   const { t } = useLanguage()
   const planLabel = usePlanLabel()
+  const navigate = useNavigate()
   const run = (action: () => void) => () => {
     onDone()
     action()
@@ -106,6 +135,13 @@ export function AccountActions({ onDone }: { onDone: () => void }) {
         <Crown className="text-warning" />
         <span>{planLabel}</span>
       </Button>
+      <PaymentBadge />
+      {user?.isAdmin && (
+        <Button variant="outline" onClick={run(() => void navigate({ to: "/admin" }))}>
+          <ShieldCheck />
+          <span>{t.nav.admin}</span>
+        </Button>
+      )}
       {user ? (
         <Button variant="destructive" onClick={run(() => void logout())}>
           <LogOut />

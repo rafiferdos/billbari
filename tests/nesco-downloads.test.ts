@@ -7,6 +7,11 @@ import {
 } from "../src/features/nesco/downloads"
 import { Route } from "../src/routes/api/nesco/download"
 
+// The route rate-limits through the database; keep that off the local data/billbari.db file.
+vi.hoisted(() => {
+  process.env.TURSO_DATABASE_URL = ":memory:"
+})
+
 describe("parseDownloadQuery", () => {
   it("accepts a known kind and a Bangla-digit meter", () => {
     expect(parseDownloadQuery({ kind: "certificate", meter: "১২৩৪৫৬৭৮" })).toEqual({ ok: true, kind: "certificate", meter: "12345678" })

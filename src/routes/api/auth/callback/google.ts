@@ -1,151 +1,98 @@
 import { createFileRoute } from "@tanstack/react-router"
 import crypto from "node:crypto"
 import { getDatabase } from "@/features/db/server-db"
+import {
+  findOrCreateGoogleUser,
+  googleRedirectUri,
+  OAUTH_STATE_COOKIE,
+  readCookie,
+  stateMatches,
+  type GoogleProfile,
+} from "@/features/auth/google-oauth"
+import { isSecureRequest } from "@/features/security/server-security"
+
+const SESSION_DAYS = 30
 
 export const Route = createFileRoute("/api/auth/callback/google")({
   server: {
     handlers: {
       GET: async ({ request }) => {
         const url = new URL(request.url)
+        const secure = isSecureRequest(request) ? "; Secure" : ""
+        const headers = new Headers()
+        // The state cookie is single-use, whatever happens next.
+        headers.append("Set-Cookie", `${OAUTH_STATE_COOKIE}=; Path=/api/auth; HttpOnly; SameSite=Lax; Max-Age=0${secure}`)
+        const redirect = (location: string) => {
+          headers.set("Location", location)
+          return new Response(null, { status: 302, headers })
+        }
+
+        if (!stateMatches(readCookie(request, OAUTH_STATE_COOKIE), url.searchParams.get("state"))) {
+          return redirect("/?auth_error=state")
+        }
+
         const code = url.searchParams.get("code")
         const error = url.searchParams.get("error")
-
         if (error || !code) {
           console.error("Google OAuth error:", error || "No code provided")
-          return new Response(null, {
-            status: 302,
-            headers: {
-              Location: "/?auth_error=google_failed",
-            },
-          })
+          return redirect("/?auth_error=google_failed")
         }
 
         const clientId = process.env.GOOGLE_CLIENT_ID
         const clientSecret = process.env.GOOGLE_CLIENT_SECRET
-
         if (!clientId || !clientSecret) {
           console.error("Google OAuth credentials missing in environment")
-          return new Response("Google OAuth credentials missing", { status: 500 })
+          return redirect("/?auth_error=config")
         }
 
-        // Determine redirect_uri matching Google Cloud Console configuration
-        const host = request.headers.get("x-forwarded-host") || request.headers.get("host") || url.host
-        const proto = request.headers.get("x-forwarded-proto") || url.protocol.replace(":", "")
-        const redirectUri = process.env.GOOGLE_REDIRECT_URI || `${proto}://${host}/api/auth/callback/google`
-
         try {
-          // 1. Exchange authorization code for tokens
           const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
             method: "POST",
-            headers: {
-              "Content-Type": "application/x-www-form-urlencoded",
-            },
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
             body: new URLSearchParams({
               code,
               client_id: clientId,
               client_secret: clientSecret,
-              redirect_uri: redirectUri,
+              redirect_uri: googleRedirectUri(request),
               grant_type: "authorization_code",
             }).toString(),
           })
-
           if (!tokenRes.ok) {
-            const errText = await tokenRes.text()
-            console.error("Google token exchange error:", errText)
-            return new Response(null, {
-              status: 302,
-              headers: {
-                Location: "/?auth_error=token_exchange_failed",
-              },
-            })
+            console.error("Google token exchange failed:", tokenRes.status)
+            return redirect("/?auth_error=token_exchange_failed")
           }
+          const tokenData = (await tokenRes.json()) as { access_token: string }
 
-          const tokenData = (await tokenRes.json()) as { access_token: string; id_token?: string }
-
-          // 2. Fetch real user profile from Google UserInfo endpoint
           const userRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
-            headers: {
-              Authorization: `Bearer ${tokenData.access_token}`,
-            },
+            headers: { Authorization: `Bearer ${tokenData.access_token}` },
           })
+          if (!userRes.ok) throw new Error("Failed to fetch Google user profile")
+          const profile = (await userRes.json()) as GoogleProfile
 
-          if (!userRes.ok) {
-            throw new Error("Failed to fetch Google user profile")
+          // An unverified address proves nothing about who owns it.
+          if (profile.email_verified !== true || !profile.email || !profile.sub) {
+            return redirect("/?auth_error=email_unverified")
           }
-
-          const profile = (await userRes.json()) as {
-            sub: string
-            name?: string
-            email: string
-            picture?: string
-          }
-
-          const cleanEmail = profile.email.toLowerCase().trim()
-          const realName = profile.name || cleanEmail.split("@")[0]
-          const avatarUrl = profile.picture || null
-          const googleId = profile.sub
 
           const db = await getDatabase()
           const now = new Date().toISOString()
+          const userId = await findOrCreateGoogleUser(db, profile, now)
+          if (!userId) return redirect("/?auth_error=account_conflict")
 
-          // 3. Find or create user in database
-          const existingRes = await db.execute({
-            sql: `SELECT id FROM users WHERE google_id = ? OR email = ?`,
-            args: [googleId, cleanEmail],
-          })
-
-          let userId: string
-          if (existingRes.rows.length > 0) {
-            userId = String(existingRes.rows[0].id)
-            await db.execute({
-              sql: `
-                UPDATE users
-                SET name = ?, avatar_url = ?, google_id = ?, updated_at = ?
-                WHERE id = ?
-              `,
-              args: [realName, avatarUrl, googleId, now, userId],
-            })
-          } else {
-            userId = crypto.randomUUID()
-            await db.execute({
-              sql: `
-                INSERT INTO users (id, email, name, google_id, avatar_url, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-              `,
-              args: [userId, cleanEmail, realName, googleId, avatarUrl, now, now],
-            })
-          }
-
-          // 4. Create persistent session
           const sessionToken = crypto.randomBytes(32).toString("hex")
-          const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString()
-
           await db.execute({
-            sql: `
-              INSERT INTO sessions (token, user_id, expires_at, created_at)
-              VALUES (?, ?, ?, ?)
-            `,
-            args: [sessionToken, userId, expiresAt, now],
+            sql: "INSERT INTO sessions (token, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)",
+            args: [sessionToken, userId, new Date(Date.now() + SESSION_DAYS * 86_400_000).toISOString(), now],
           })
 
-          const isHttps = proto === "https" || url.protocol === "https:"
-          const secureFlag = isHttps ? "; Secure" : ""
-
-          return new Response(null, {
-            status: 302,
-            headers: {
-              Location: "/?auth_success=google",
-              "Set-Cookie": `billbari_session=${sessionToken}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${30 * 24 * 60 * 60}${secureFlag}`,
-            },
-          })
+          headers.append(
+            "Set-Cookie",
+            `billbari_session=${sessionToken}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86_400}${secure}`
+          )
+          return redirect("/?auth_success=google")
         } catch (authErr) {
-          console.error("Google Auth processing error:", authErr)
-          return new Response(null, {
-            status: 302,
-            headers: {
-              Location: "/?auth_error=server_error",
-            },
-          })
+          console.error("Google Auth processing error:", authErr instanceof Error ? authErr.message : authErr)
+          return redirect("/?auth_error=server_error")
         }
       },
     },

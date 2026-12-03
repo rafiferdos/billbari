@@ -1,4 +1,5 @@
 export type SubscriptionTier = "free" | "detective_monthly" | "lifetime"
+export type PaymentStatus = "pending" | "approved" | "rejected"
 
 export interface PaymentPlan {
   id: "detective_monthly" | "lifetime"

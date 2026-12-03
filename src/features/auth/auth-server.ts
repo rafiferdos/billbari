@@ -1,12 +1,25 @@
 import { createServerFn } from "@tanstack/react-start"
-import { getCookie, setCookie, deleteCookie } from "@tanstack/react-start/server"
+import { getCookie, setCookie, deleteCookie, getRequest } from "@tanstack/react-start/server"
 import crypto from "node:crypto"
+import { z } from "zod"
 import { getDatabase } from "../db/server-db"
 import { canSaveAnotherMeter } from "../payments/entitlements"
+import { clientIp, isSecureRequest, rateLimit } from "../security/server-security"
+import {
+  aliasSchema,
+  emailSchema,
+  meterNumberSchema,
+  nameSchema,
+  newPasswordSchema,
+  parseWith,
+  passwordSchema,
+  shortTextSchema,
+} from "../security/validation"
 import type { User, SavedMeter } from "./types"
 
-const SESSION_COOKIE_NAME = "billbari_session"
-const SESSION_DURATION_DAYS = 30
+export const SESSION_COOKIE_NAME = "billbari_session"
+export const SESSION_DURATION_DAYS = 30
+const AUTH_LIMIT = { max: 10, windowMs: 15 * 60_000 }
 
 function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString("hex")
@@ -19,7 +32,58 @@ function verifyPassword(password: string, hash: string): boolean {
   if (!salt || !key) return false
   const derivedKey = crypto.scryptSync(password, salt, 64)
   const keyBuffer = Buffer.from(key, "hex")
-  return crypto.timingSafeEqual(derivedKey, keyBuffer)
+  return keyBuffer.length === derivedKey.length && crypto.timingSafeEqual(derivedKey, keyBuffer)
+}
+
+/**
+ * Admins are listed in the comma-separated ADMIN_EMAILS and must sign in with Google,
+ * whose email is verified; a password account could be registered with anyone's address.
+ */
+export function isAdmin(user: { email: string; googleId?: string | null } | null | undefined): boolean {
+  if (!user?.googleId) return false
+  const admins = (process.env.ADMIN_EMAILS ?? "")
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean)
+  return admins.includes(user.email.toLowerCase())
+}
+
+export interface UserRow {
+  id: unknown
+  email: unknown
+  name: unknown
+  avatar_url: unknown
+  google_id: unknown
+  subscription_tier: unknown
+  subscription_expires_at: unknown
+  subscription_started_at: unknown
+  created_at: unknown
+}
+
+export const USER_COLUMNS =
+  "u.id, u.email, u.name, u.avatar_url, u.google_id, u.subscription_tier, u.subscription_expires_at, u.subscription_started_at, u.created_at"
+
+/** The one place a database row becomes the client's User, so every sign-in path returns the same shape. */
+export function rowToUser(row: UserRow, now = new Date()): User {
+  const tier = (row.subscription_tier || "free") as "free" | "detective_monthly" | "lifetime"
+  const expiresAt = row.subscription_expires_at ? String(row.subscription_expires_at) : null
+  const isPremium = tier === "lifetime" || (tier === "detective_monthly" && !!expiresAt && new Date(expiresAt) > now)
+  const tierNameBangla = !isPremium ? "ফ্রি গ্রাহক" : tier === "lifetime" ? "প্রিমিয়াম আনলিমিটেড" : "মিটার প্লাস"
+  const user: User = {
+    id: String(row.id),
+    email: String(row.email),
+    name: String(row.name),
+    avatarUrl: row.avatar_url ? String(row.avatar_url) : null,
+    googleId: row.google_id ? String(row.google_id) : null,
+    subscriptionTier: tier,
+    subscriptionExpiresAt: expiresAt,
+    subscriptionStartedAt: row.subscription_started_at ? String(row.subscription_started_at) : null,
+    isPremium,
+    tierNameBangla,
+    createdAt: String(row.created_at),
+  }
+  user.isAdmin = isAdmin(user)
+  return user
 }
 
 async function createSessionToken(userId: string): Promise<string> {
@@ -39,6 +103,7 @@ async function createSessionToken(userId: string): Promise<string> {
   setCookie(SESSION_COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: "lax",
+    secure: isSecureRequest(getRequest()),
     path: "/",
     maxAge: SESSION_DURATION_DAYS * 24 * 60 * 60,
   })
@@ -46,69 +111,36 @@ async function createSessionToken(userId: string): Promise<string> {
   return token
 }
 
+async function getUserById(id: string): Promise<User | null> {
+  const db = await getDatabase()
+  const res = await db.execute({ sql: `SELECT ${USER_COLUMNS} FROM users u WHERE u.id = ?`, args: [id] })
+  const row = res.rows[0] as unknown as UserRow | undefined
+  return row ? rowToUser(row) : null
+}
+
+async function limitAuthAttempt(email: string): Promise<string | null> {
+  const ip = clientIp(getRequest().headers)
+  const limit = await rateLimit(`auth:${ip}:${email}`, AUTH_LIMIT.max, AUTH_LIMIT.windowMs)
+  return limit.ok ? null : limit.message
+}
+
 export const getCurrentUserFn = createServerFn({ method: "GET" }).handler(async (): Promise<User | null> => {
   const token = getCookie(SESSION_COOKIE_NAME)
   if (!token) return null
 
   const db = await getDatabase()
-  const now = new Date().toISOString()
-
   const res = await db.execute({
     sql: `
-      SELECT u.id, u.email, u.name, u.avatar_url, u.google_id, u.subscription_tier, u.subscription_expires_at, u.subscription_started_at, u.created_at
+      SELECT ${USER_COLUMNS}
       FROM sessions s
       JOIN users u ON s.user_id = u.id
       WHERE s.token = ? AND s.expires_at > ?
     `,
-    args: [token, now],
+    args: [token, new Date().toISOString()],
   })
 
-  const row = res.rows[0] as unknown as
-    | {
-        id: string
-        email: string
-        name: string
-        avatar_url: string | null
-        google_id: string | null
-        subscription_tier: string | null
-        subscription_expires_at: string | null
-        subscription_started_at: string | null
-        created_at: string
-      }
-    | undefined
-
-  if (!row) return null
-
-  const tier = (row.subscription_tier || "free") as "free" | "detective_monthly" | "lifetime"
-  let isPremium = false
-  let tierNameBangla = "ফ্রি গ্রাহক"
-
-  if (tier === "lifetime") {
-    isPremium = true
-    tierNameBangla = "প্রিমিয়াম আনলিমিটেড"
-  } else if (tier === "detective_monthly") {
-    if (row.subscription_expires_at && new Date(row.subscription_expires_at) > new Date()) {
-      isPremium = true
-      tierNameBangla = "মিটার প্লাস"
-    } else {
-      isPremium = false
-      tierNameBangla = "ফ্রি গ্রাহক"
-    }
-  }
-
-  return {
-    id: String(row.id),
-    email: String(row.email),
-    name: String(row.name),
-    avatarUrl: row.avatar_url ? String(row.avatar_url) : null,
-    googleId: row.google_id ? String(row.google_id) : null,
-    subscriptionTier: tier,
-    subscriptionExpiresAt: row.subscription_expires_at ? String(row.subscription_expires_at) : null,
-    subscriptionStartedAt: row.subscription_started_at ? String(row.subscription_started_at) : null,
-    isPremium,
-    tierNameBangla,
-    createdAt: String(row.created_at),
-  }
+  const row = res.rows[0] as unknown as UserRow | undefined
+  return row ? rowToUser(row) : null
 })
 
 /** Gate for server functions that read or write Pro data. */
@@ -120,26 +152,23 @@ export async function getProUserOrError(): Promise<{ user: User } | { error: str
 }
 
 export const registerFn = createServerFn({ method: "POST" })
-  .validator((d: { name: string; email: string; password: string }) => d)
+  .validator(parseWith(z.object({ name: nameSchema, email: emailSchema, password: newPasswordSchema })))
   .handler(async ({ data }): Promise<{ success: boolean; user?: User; error?: string }> => {
     const { name, email, password } = data
-    if (!name?.trim() || !email?.trim() || !password || password.length < 6) {
-      return { success: false, error: "নাম, সঠিক ইমেইল এবং অন্তত ৬ অক্ষরের পাসওয়ার্ড দিন।" }
-    }
+    const limited = await limitAuthAttempt(email)
+    if (limited) return { success: false, error: limited }
 
-    const cleanEmail = email.trim().toLowerCase()
     const db = await getDatabase()
 
     const existingRes = await db.execute({
       sql: `SELECT id FROM users WHERE email = ?`,
-      args: [cleanEmail],
+      args: [email],
     })
     if (existingRes.rows.length > 0) {
-      return { success: false, error: "এই ইমেইল দিয়ে ইতোমধ্যে একটি অ্যাকাউন্ট রয়েছে।" }
+      return { success: false, error: "এই ইমেইল দিয়ে ইতোমধ্যে একটি অ্যাকাউন্ট রয়েছে।" }
     }
 
     const userId = crypto.randomUUID()
-    const passwordHash = hashPassword(password)
     const now = new Date().toISOString()
 
     try {
@@ -148,97 +177,38 @@ export const registerFn = createServerFn({ method: "POST" })
           INSERT INTO users (id, email, password_hash, name, created_at, updated_at)
           VALUES (?, ?, ?, ?, ?, ?)
         `,
-        args: [userId, cleanEmail, passwordHash, name.trim(), now, now],
+        args: [userId, email, hashPassword(password), name, now, now],
       })
 
       await createSessionToken(userId)
-
-      const user: User = {
-        id: userId,
-        email: cleanEmail,
-        name: name.trim(),
-        avatarUrl: null,
-        googleId: null,
-        createdAt: now,
-      }
-
-      return { success: true, user }
+      const user = await getUserById(userId)
+      return user ? { success: true, user } : { success: false, error: "রেজিস্ট্রেশন সম্পন্ন করতে সমস্যা হয়েছে।" }
     } catch {
-      return { success: false, error: "রেজিস্ট্রেশন সম্পন্ন করতে সমস্যা হয়েছে।" }
+      return { success: false, error: "রেজিস্ট্রেশন সম্পন্ন করতে সমস্যা হয়েছে।" }
     }
   })
 
 export const loginFn = createServerFn({ method: "POST" })
-  .validator((d: { email: string; password: string }) => d)
+  .validator(parseWith(z.object({ email: emailSchema, password: passwordSchema })))
   .handler(async ({ data }): Promise<{ success: boolean; user?: User; error?: string }> => {
     const { email, password } = data
-    if (!email?.trim() || !password) {
-      return { success: false, error: "ইমেইল এবং পাসওয়ার্ড প্রদান করুন।" }
-    }
+    const limited = await limitAuthAttempt(email)
+    if (limited) return { success: false, error: limited }
 
-    const cleanEmail = email.trim().toLowerCase()
     const db = await getDatabase()
-
     const res = await db.execute({
-      sql: `
-        SELECT id, email, password_hash, name, avatar_url, google_id, created_at
-        FROM users
-        WHERE email = ?
-      `,
-      args: [cleanEmail],
+      sql: `SELECT id, password_hash FROM users WHERE email = ?`,
+      args: [email],
     })
 
-    const userRow = res.rows[0] as unknown as
-      | { id: string; email: string; password_hash: string | null; name: string; avatar_url: string | null; google_id: string | null; created_at: string }
-      | undefined
-
-    if (!userRow || !userRow.password_hash) {
-      return { success: false, error: "ভুল ইমেইল বা পাসওয়ার্ড। পুনরায় চেষ্টা করুন।" }
-    }
-
-    const valid = verifyPassword(password, userRow.password_hash)
-    if (!valid) {
-      return { success: false, error: "ভুল ইমেইল বা পাসওয়ার্ড। পুনরায় চেষ্টা করুন।" }
+    const userRow = res.rows[0] as unknown as { id: string; password_hash: string | null } | undefined
+    if (!userRow?.password_hash || !verifyPassword(password, userRow.password_hash)) {
+      return { success: false, error: "ভুল ইমেইল বা পাসওয়ার্ড। পুনরায় চেষ্টা করুন।" }
     }
 
     await createSessionToken(String(userRow.id))
-
-    const user: User = {
-      id: String(userRow.id),
-      email: String(userRow.email),
-      name: String(userRow.name),
-      avatarUrl: userRow.avatar_url ? String(userRow.avatar_url) : null,
-      googleId: userRow.google_id ? String(userRow.google_id) : null,
-      createdAt: String(userRow.created_at),
-    }
-
-    return { success: true, user }
-  })
-
-export const getGoogleAuthUrlFn = createServerFn({ method: "POST" })
-  .validator((d?: { origin?: string }) => d)
-  .handler(async ({ data }): Promise<{ url: string }> => {
-    const clientId = process.env.GOOGLE_CLIENT_ID
-    if (!clientId) {
-      throw new Error("GOOGLE_CLIENT_ID কনফিগার করা নেই। অনুগ্রহ করে Vercel বা .env-এ গুগল ক্লায়েন্ট আইডি দিন।")
-    }
-
-    const redirectUri =
-      process.env.GOOGLE_REDIRECT_URI ||
-      (data?.origin ? `${data.origin}/api/auth/callback/google` : "http://localhost:3000/api/auth/callback/google")
-
-    const params = new URLSearchParams({
-      client_id: clientId,
-      redirect_uri: redirectUri,
-      response_type: "code",
-      scope: "openid email profile",
-      access_type: "online",
-      prompt: "select_account",
-    })
-
-    return {
-      url: `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`,
-    }
+    const user = await getUserById(String(userRow.id))
+    return user ? { success: true, user } : { success: false, error: "ভুল ইমেইল বা পাসওয়ার্ড। পুনরায় চেষ্টা করুন।" }
   })
 
 export const logoutFn = createServerFn({ method: "POST" }).handler(async (): Promise<{ success: boolean }> => {
@@ -259,7 +229,19 @@ export const logoutFn = createServerFn({ method: "POST" }).handler(async (): Pro
 })
 
 export const saveMeterFn = createServerFn({ method: "POST" })
-  .validator((d: { meterNumber: string; customerNumber?: string; customerName?: string; address?: string; tariff?: string; sanctionedLoad?: string; alias?: string }) => d)
+  .validator(
+    parseWith(
+      z.object({
+        meterNumber: meterNumberSchema,
+        customerNumber: shortTextSchema.optional(),
+        customerName: shortTextSchema.optional(),
+        address: shortTextSchema.optional(),
+        tariff: shortTextSchema.optional(),
+        sanctionedLoad: shortTextSchema.optional(),
+        alias: aliasSchema.optional(),
+      })
+    )
+  )
   .handler(async ({ data }): Promise<{ success: boolean; meter?: SavedMeter; error?: string }> => {
     const user = await getCurrentUserFn()
     if (!user) {
@@ -267,10 +249,6 @@ export const saveMeterFn = createServerFn({ method: "POST" })
     }
 
     const { meterNumber, customerNumber, customerName, address, tariff, sanctionedLoad, alias } = data
-    if (!meterNumber?.trim()) {
-      return { success: false, error: "মিটার নম্বর অনুপস্থিত।" }
-    }
-
     const db = await getDatabase()
     const id = crypto.randomUUID()
     const now = new Date().toISOString()
@@ -280,7 +258,7 @@ export const saveMeterFn = createServerFn({ method: "POST" })
       // move the condition into the INSERT if that is ever abused.
       const counts = await db.execute({
         sql: `SELECT COUNT(*) AS saved, COUNT(CASE WHEN meter_number = ? THEN 1 END) AS already FROM saved_meters WHERE user_id = ?`,
-        args: [meterNumber.trim(), user.id],
+        args: [meterNumber, user.id],
       })
       const allowed = canSaveAnotherMeter({
         isPremium: user.isPremium === true,
@@ -304,7 +282,7 @@ export const saveMeterFn = createServerFn({ method: "POST" })
             alias = excluded.alias,
             updated_at = excluded.updated_at
         `,
-        args: [id, user.id, meterNumber.trim(), customerNumber || null, customerName || null, address || null, tariff || null, sanctionedLoad || null, alias || null, now, now],
+        args: [id, user.id, meterNumber, customerNumber || null, customerName || null, address || null, tariff || null, sanctionedLoad || null, alias || null, now, now],
       })
 
       return {
@@ -312,7 +290,7 @@ export const saveMeterFn = createServerFn({ method: "POST" })
         meter: {
           id,
           userId: user.id,
-          meterNumber: meterNumber.trim(),
+          meterNumber: meterNumber,
           customerNumber,
           customerName,
           address,
@@ -376,7 +354,7 @@ export const getSavedMetersFn = createServerFn({ method: "GET" }).handler(async 
 })
 
 export const setSavedMeterFavoriteFn = createServerFn({ method: "POST" })
-  .validator((d: { meterNumber: string; isFavorite: boolean }) => d)
+  .validator(parseWith(z.object({ meterNumber: meterNumberSchema, isFavorite: z.boolean() })))
   .handler(async ({ data }): Promise<{ success: boolean }> => {
     const user = await getCurrentUserFn()
     if (!user) return { success: false }
@@ -390,7 +368,7 @@ export const setSavedMeterFavoriteFn = createServerFn({ method: "POST" })
   })
 
 export const deleteSavedMeterFn = createServerFn({ method: "POST" })
-  .validator((d: { meterNumber: string }) => d)
+  .validator(parseWith(z.object({ meterNumber: meterNumberSchema })))
   .handler(async ({ data }): Promise<{ success: boolean }> => {
     const user = await getCurrentUserFn()
     if (!user) return { success: false }

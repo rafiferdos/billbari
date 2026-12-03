@@ -1,7 +1,11 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from "react"
 import { toast } from "@/components/ui/toast"
 import type { User } from "./types"
-import { getCurrentUserFn, loginFn, registerFn, logoutFn, getGoogleAuthUrlFn } from "./auth-server"
+import { getCurrentUserFn, loginFn, registerFn, logoutFn } from "./auth-server"
+import { getMyPaymentsFn } from "../payments/bkash-server"
+
+/** What the buyer should see about their payments: one waiting for review, or the last one rejected. */
+export type PaymentState = "pending" | "rejected" | null
 
 interface AuthContextType {
   user: User | null
@@ -19,6 +23,8 @@ interface AuthContextType {
   loginWithGoogle: () => Promise<boolean>
   logout: () => Promise<void>
   refreshUser: () => Promise<void>
+  paymentState: PaymentState
+  refreshPayments: () => Promise<void>
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
@@ -29,6 +35,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false)
   const [authModalTab, setAuthModalTab] = useState<"login" | "register">("login")
   const [isPricingModalOpen, setIsPricingModalOpen] = useState(false)
+  const [paymentState, setPaymentState] = useState<PaymentState>(null)
+
+  const refreshPayments = useCallback(async () => {
+    try {
+      const payments = await getMyPaymentsFn()
+      setPaymentState(
+        payments.some((p) => p.status === "pending") ? "pending" : payments[0]?.status === "rejected" ? "rejected" : null
+      )
+    } catch {
+      setPaymentState(null)
+    }
+  }, [])
+
+  const userId = user?.id
+  useEffect(() => {
+    if (userId) void refreshPayments()
+    else setPaymentState(null)
+  }, [userId, refreshPayments])
 
   const refreshUser = useCallback(async () => {
     try {
@@ -112,22 +136,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
+  // The server route sets the OAuth state cookie, so sign-in must start there.
   const loginWithGoogle = async (): Promise<boolean> => {
-    try {
-      const origin = typeof window !== "undefined" ? window.location.origin : undefined
-      const res = await getGoogleAuthUrlFn({ data: { origin } })
-      if (res?.url) {
-        setIsAuthModalOpen(false)
-        toast.info("Google সাইন-ইন পেজে নিয়ে যাওয়া হচ্ছে...")
-        window.location.href = res.url
-        return true
-      }
-      toast.error("Google লগইন লিংক তৈরি করা সম্ভব হয়নি।")
-      return false
-    } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Google লগইনে সমস্যা হয়েছে।")
-      return false
-    }
+    setIsAuthModalOpen(false)
+    toast.info("Google সাইন-ইন পেজে নিয়ে যাওয়া হচ্ছে...")
+    window.location.href = "/api/auth/google"
+    return true
   }
 
   const logout = async () => {
@@ -158,6 +172,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         loginWithGoogle,
         logout,
         refreshUser,
+        paymentState,
+        refreshPayments,
       }}
     >
       {children}

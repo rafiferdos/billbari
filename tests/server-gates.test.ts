@@ -16,19 +16,12 @@ const session = vi.hoisted(() => {
 })
 
 // Run server functions as plain functions, with the cookie under test control.
-vi.mock("@tanstack/react-start", () => ({
-  createServerFn: () => {
-    const builder = {
-      validator: () => builder,
-      handler: (fn: (ctx: unknown) => unknown) => (ctx: unknown = {}) => fn(ctx),
-    }
-    return builder
-  },
-}))
+vi.mock("@tanstack/react-start", () => import("./helpers/start-mock"))
 vi.mock("@tanstack/react-start/server", () => ({
   getCookie: () => session.token,
   setCookie: () => {},
   deleteCookie: () => {},
+  getRequest: () => new Request("http://localhost/"),
 }))
 
 const past = new Date(Date.now() - 86_400_000).toISOString()

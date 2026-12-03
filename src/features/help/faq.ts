@@ -44,8 +44,8 @@ export const BILLBARI_FAQ: { qBn: string; qEn: string; aBn: string; aEn: string;
   {
     qBn: "কোনটা ফ্রি, আর প্রো-তে কী পাব?",
     qEn: "What is free, and what does Pro add?",
-    aBn: "নেসকো পোর্টাল যা দেখায় তার সবই ফ্রি, সাথে কিছু মৌলিক হিসাব। প্রো-তে যোগ হয় পূর্বাভাস, ট্র্যাকিং, CSV ডাউনলোড ও টুলস।",
-    aEn: "Everything NESCO's portal shows is free, plus basic statistics. Pro adds forecasts, tracking, CSV exports and tools.",
+    aBn: "নেসকো পোর্টাল যা দেখায় তার সবই ফ্রি, সাথে কিছু মৌলিক হিসাব। প্রো-তে যোগ হয় পূর্বাভাস, ট্র্যাকিং, CSV ডাউনলোড ও টুলস। প্রো নিতে বিকাশে দেখানো নম্বরে Send Money করে Transaction ID (TrxID) জমা দিন। আমরা বিকাশে মিলিয়ে দেখি, সাধারণত ২৪ ঘণ্টার মধ্যে; এর মধ্যে মেনুতে \"পেমেন্ট যাচাই চলছে\" দেখাবে, আর অনুমোদন হলে প্রো নিজে থেকেই চালু হবে।",
+    aEn: "Everything NESCO's portal shows is free, plus basic statistics. Pro adds forecasts, tracking, CSV exports and tools. To get Pro, Send Money in bKash to the number shown and submit the Transaction ID (TrxID). We check it in bKash, usually within 24 hours; until then the menu shows \"Payment pending\", and Pro turns on by itself once approved.",
     pricing: true,
   },
   {

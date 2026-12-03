@@ -3,6 +3,8 @@ import crypto from "node:crypto"
 import { getDatabase } from "../db/server-db"
 import { getCurrentUserFn, getProUserOrError } from "../auth/auth-server"
 import { fetchNescoData } from "../nesco/nesco-service"
+import { z } from "zod"
+import { idSchema, meterNumberSchema, parseWith } from "../security/validation"
 
 export interface SnapshotRecord {
   id: string
@@ -19,16 +21,20 @@ export interface SnapshotRecord {
 }
 
 export const saveSnapshotFn = createServerFn({ method: "POST" })
-  .validator((d: {
-    meterNumber: string
-    snapshotDate: string
-    balance: number
-    readingKwh?: number
-    dailyEstimatedCost: number
-    monthlyEstimatedCost: number
-    sourceType: "nesco_live" | "manual_reading" | "sample_demo" | "automated_daily_cron"
-    notes?: string
-  }) => d)
+  .validator(
+    parseWith(
+      z.object({
+        meterNumber: meterNumberSchema,
+        snapshotDate: z.string().min(1).max(40),
+        balance: z.number().finite(),
+        readingKwh: z.number().finite().optional(),
+        dailyEstimatedCost: z.number().finite(),
+        monthlyEstimatedCost: z.number().finite(),
+        sourceType: z.enum(["nesco_live", "manual_reading", "sample_demo", "automated_daily_cron"]),
+        notes: z.string().max(500).optional(),
+      })
+    )
+  )
   .handler(async ({ data }): Promise<{ success: boolean; snapshot?: SnapshotRecord; error?: string }> => {
     const gate = await getProUserOrError()
     if ("error" in gate) {
@@ -101,7 +107,7 @@ export const saveSnapshotFn = createServerFn({ method: "POST" })
   })
 
 export const getSnapshotsFn = createServerFn({ method: "GET" })
-  .validator((d?: { meterNumber?: string }) => d)
+  .validator(parseWith(z.object({ meterNumber: meterNumberSchema.optional() }).optional()))
   .handler(async ({ data }): Promise<SnapshotRecord[]> => {
     const gate = await getProUserOrError()
     if ("error" in gate) return []
@@ -160,7 +166,7 @@ export const getSnapshotsFn = createServerFn({ method: "GET" })
   })
 
 export const deleteSnapshotFn = createServerFn({ method: "POST" })
-  .validator((d: { id: string }) => d)
+  .validator(parseWith(z.object({ id: idSchema })))
   .handler(async ({ data }): Promise<{ success: boolean }> => {
     const user = await getCurrentUserFn()
     if (!user) return { success: false }
@@ -178,7 +184,7 @@ export const deleteSnapshotFn = createServerFn({ method: "POST" })
  * Automatically fetches fresh NESCO telemetry, computes 24h burn rate, and records snapshot.
  */
 export const syncAutomatedDailyPulseFn = createServerFn({ method: "POST" })
-  .validator((d?: { meterNumber?: string }) => d)
+  .validator(parseWith(z.object({ meterNumber: meterNumberSchema.optional() }).optional()))
   .handler(async ({ data }): Promise<{
     success: boolean
     snapshot?: SnapshotRecord
@@ -292,7 +298,7 @@ export const syncAutomatedDailyPulseFn = createServerFn({ method: "POST" })
  * Global midnight cron execution for all paid subscribers (scheduled at 12:30 AM BD / 18:30 UTC).
  */
 export const triggerGlobalMidnightCronFn = createServerFn({ method: "POST" })
-  .validator((d?: { secret?: string }) => d)
+  .validator(parseWith(z.object({ secret: z.string().max(512).optional() }).optional()))
   .handler(async ({ data }): Promise<{
     success: boolean
     processedMeters: number

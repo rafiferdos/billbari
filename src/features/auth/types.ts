@@ -9,6 +9,8 @@ export interface User {
   subscriptionStartedAt?: string | null
   isPremium?: boolean
   tierNameBangla?: string
+  /** Computed on the server from ADMIN_EMAILS; the list itself never reaches the client. */
+  isAdmin?: boolean
   createdAt: string
 }
 

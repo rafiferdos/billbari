@@ -295,7 +295,7 @@ export function parseConsumptionTable($: cheerio.CheerioAPI): MonthlyConsumption
 
 export async function fetchNescoData(custNo: string, forceSample = false): Promise<NescoFetchResult> {
   const cleanCustNo = custNo.replace(/[^0-9]/g, "").trim()
-  if (!cleanCustNo || cleanCustNo.length < 8) {
+  if (cleanCustNo.length < 8 || cleanCustNo.length > 11) {
     throw new Error("অনুগ্রহ করে ৮ থেকে ১১ ডিজিটের সঠিক মিটার বা গ্রাহক নম্বর দিন।")
   }
 
