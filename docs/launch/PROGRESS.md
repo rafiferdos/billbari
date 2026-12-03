@@ -5,7 +5,7 @@ Never paste personal data (meter numbers, names, tokens, emails, TrxIDs) here.
 
 | Phase | Status | Commit range | Date |
 | --- | --- | --- | --- |
-| L1 — Security & payments | done | `76802e5`..`f422dff` + docs | 2026-12-04 |
+| L1 — Security & payments | done | `76802e5`..`dd53d0b` | 2026-12-04 |
 | L2 — Reliability around the PC bridge | todo | | |
 | L3 — Publish basics, a11y & correctness | todo | | |
 | L4 — Newcomer UX & navigation | todo | | |
