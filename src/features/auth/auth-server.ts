@@ -8,11 +8,11 @@ import { clientIp, isSecureRequest, rateLimit } from "../security/server-securit
 import {
   aliasSchema,
   emailSchema,
-  meterNumberSchema,
   nameSchema,
   newPasswordSchema,
   parseWith,
   passwordSchema,
+  savedMeterNumberSchema,
   shortTextSchema,
 } from "../security/validation"
 import type { User, SavedMeter } from "./types"
@@ -232,7 +232,7 @@ export const saveMeterFn = createServerFn({ method: "POST" })
   .validator(
     parseWith(
       z.object({
-        meterNumber: meterNumberSchema,
+        meterNumber: savedMeterNumberSchema,
         customerNumber: shortTextSchema.optional(),
         customerName: shortTextSchema.optional(),
         address: shortTextSchema.optional(),
@@ -354,7 +354,7 @@ export const getSavedMetersFn = createServerFn({ method: "GET" }).handler(async 
 })
 
 export const setSavedMeterFavoriteFn = createServerFn({ method: "POST" })
-  .validator(parseWith(z.object({ meterNumber: meterNumberSchema, isFavorite: z.boolean() })))
+  .validator(parseWith(z.object({ meterNumber: savedMeterNumberSchema, isFavorite: z.boolean() })))
   .handler(async ({ data }): Promise<{ success: boolean }> => {
     const user = await getCurrentUserFn()
     if (!user) return { success: false }
@@ -368,7 +368,7 @@ export const setSavedMeterFavoriteFn = createServerFn({ method: "POST" })
   })
 
 export const deleteSavedMeterFn = createServerFn({ method: "POST" })
-  .validator(parseWith(z.object({ meterNumber: meterNumberSchema })))
+  .validator(parseWith(z.object({ meterNumber: savedMeterNumberSchema })))
   .handler(async ({ data }): Promise<{ success: boolean }> => {
     const user = await getCurrentUserFn()
     if (!user) return { success: false }

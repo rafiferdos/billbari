@@ -69,7 +69,7 @@ describe("payments migration", () => {
 })
 
 describe("submitting a bKash payment", () => {
-  const submit = (trxId: string, planType = "lifetime") => verifyBkashTrxFn({ data: { planType, trxId } })
+  const submit = (trxId: string, planType = "lifetime") => verifyBkashTrxFn({ data: { planType, trxId } } as never)
 
   it("refuses when no bKash number is configured", async () => {
     vi.stubEnv("BKASH_PERSONAL_NUMBER", "")

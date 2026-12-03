@@ -4,7 +4,7 @@ import { getDatabase } from "../db/server-db"
 import { getCurrentUserFn, getProUserOrError } from "../auth/auth-server"
 import { fetchNescoData } from "../nesco/nesco-service"
 import { z } from "zod"
-import { idSchema, meterNumberSchema, parseWith } from "../security/validation"
+import { idSchema, parseWith, savedMeterNumberSchema } from "../security/validation"
 
 export interface SnapshotRecord {
   id: string
@@ -24,7 +24,7 @@ export const saveSnapshotFn = createServerFn({ method: "POST" })
   .validator(
     parseWith(
       z.object({
-        meterNumber: meterNumberSchema,
+        meterNumber: savedMeterNumberSchema,
         snapshotDate: z.string().min(1).max(40),
         balance: z.number().finite(),
         readingKwh: z.number().finite().optional(),
@@ -107,7 +107,7 @@ export const saveSnapshotFn = createServerFn({ method: "POST" })
   })
 
 export const getSnapshotsFn = createServerFn({ method: "GET" })
-  .validator(parseWith(z.object({ meterNumber: meterNumberSchema.optional() }).optional()))
+  .validator(parseWith(z.object({ meterNumber: savedMeterNumberSchema.optional() }).optional()))
   .handler(async ({ data }): Promise<SnapshotRecord[]> => {
     const gate = await getProUserOrError()
     if ("error" in gate) return []
@@ -184,7 +184,7 @@ export const deleteSnapshotFn = createServerFn({ method: "POST" })
  * Automatically fetches fresh NESCO telemetry, computes 24h burn rate, and records snapshot.
  */
 export const syncAutomatedDailyPulseFn = createServerFn({ method: "POST" })
-  .validator(parseWith(z.object({ meterNumber: meterNumberSchema.optional() }).optional()))
+  .validator(parseWith(z.object({ meterNumber: savedMeterNumberSchema.optional() }).optional()))
   .handler(async ({ data }): Promise<{
     success: boolean
     snapshot?: SnapshotRecord

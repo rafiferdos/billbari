@@ -32,7 +32,8 @@ export function useSaveMeter() {
           tariff: info.tariff,
           sanctionedLoad: String(info.approvedLoadKw),
           // a function replacement keeps "$" in a name literal
-          alias: t.saveMeterFlow.alias.replace("{name}", () => info.name),
+          // the server keeps aliases within 40 characters; long customer names are cut
+          alias: t.saveMeterFlow.alias.replace("{name}", () => info.name).slice(0, 40),
         },
       })
       if (res.success) toast.success(t.saveMeterFlow.saved)

@@ -69,8 +69,9 @@ export function SnapshotDialog({
           snapshotDate: date,
           balance: parseFloat(balance) || 0,
           readingKwh: parseFloat(readingKwh) || 0,
-          dailyEstimatedCost,
-          monthlyEstimatedCost,
+          // estimates can be NaN on thin data; the server only accepts finite numbers
+          dailyEstimatedCost: Number.isFinite(dailyEstimatedCost) ? dailyEstimatedCost : 0,
+          monthlyEstimatedCost: Number.isFinite(monthlyEstimatedCost) ? monthlyEstimatedCost : 0,
           sourceType,
           notes: notes.trim() || undefined,
         },

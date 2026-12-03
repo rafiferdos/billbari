@@ -42,6 +42,17 @@ Plan baseline: commit `c7215af` (= `origin/master`), branch `feat/launch`, 2026-
   in `fetchNescoData`: the cron and daily pulse call that one and have no client IP.
 - Approval and rejection only act on `pending`; a rejected payment can't later be approved
   (the buyer resubmits). A monthly approval for a lifetime user keeps `lifetime`.
+- Saved-meter and snapshot functions (save, favorite, delete, snapshot save/list, daily
+  pulse) accept 6–20 digits, matched exactly against the stored value, via
+  `savedMeterNumberSchema`. Their numbers come from NESCO's page, which is not proven to
+  print 8–11 digits. The fixture is redacted and `data/*.db` may not be read. Search
+  input (`getMeterDataFn`) keeps the strict 8–11 rule after `normalizeMeterInput`.
+- The auto alias "{name} এর মিটার" is cut to 40 characters on the client, because the
+  server now caps aliases at 40.
+- `SnapshotDialog` sends 0 for a NaN/Infinity cost estimate: the server only accepts
+  finite numbers.
+- `parseWith` is typed `(input: z.input<T>) => z.output<T>`, so `tsc` still checks every
+  caller against the schema.
 - In Bangla, "Reject" was renamed প্রত্যাখ্যান: it was বাতিল, the same word as Cancel,
   which gave the confirm dialog two identical buttons (caught in the browser check).
 - `.claude/launch.json` gained `billbari-dev-local-db` (port 3100): it blanks `TURSO_*`, sets
@@ -66,6 +77,8 @@ number, and the test row was found in `data/billbari.db`):
   first → Approve (confirm dialog) → status approved, buyer `detective_monthly` active.
 - Buyer login shows Pro immediately (no reload).
 - Second TrxID → admin Reject → the buyer's menu shows "পেমেন্ট যাচাই হয়নি — যোগাযোগ করুন".
+- A local lifetime account: sample search → save meter (row stored, alias 24 chars) → save
+  snapshot (row stored, finite cost).
 - The test accounts and their rows were deleted from the local DB afterwards.
 
 **Not checked:** the real Google OAuth round trip (state cookie, `email_verified`, linking).
@@ -82,23 +95,14 @@ sits past the edge at 1024 px.
 - The root route still has no `errorComponent` (L3); dev logged one uncaught
   `useMeter must be used within a MeterProvider` after an HMR update.
 
-**For the user:** push `feat/launch` now (the free-Pro hole is live). Set these in Vercel
-**before** the deploy:
-- `ADMIN_EMAILS`: your Google email (comma-separated for more).
-- `BKASH_PERSONAL_NUMBER`: without it, payments show as unavailable.
-- Approve on `/admin` while signed in **with Google**.
-
----
-
-<!-- Template for each phase:
-
-## Phase LN — <name> (done YYYY-MM-DD)
-
-**Deviations from the plan:** what changed and why.
-**Numbers:** test count, lint warnings, Lighthouse scores, anything measured.
-**Checked in the browser:** what, on which DB (must be local SQLite for writes).
-**Not checked:** what was skipped and why.
-**For the next phase:** facts the next phase needs.
-**For the user:** env vars to set, things to push, decisions needed.
-
--->
+**For the user:** production deploys from `master`, and the free-Pro hole is live there.
+1. In Vercel (Production), set these **before** pushing:
+   - `ADMIN_EMAILS`: your Google email; separate several with commas.
+   - `BKASH_PERSONAL_NUMBER`: without it, payments show as unavailable.
+2. Check it fast-forwards: `git fetch origin` then
+   `git merge-base --is-ancestor origin/master feat/launch` (exit 0).
+3. Push: `git push origin feat/launch:master`. That push **is** the production deploy.
+   `git push origin feat/launch` alone only makes a branch preview.
+4. Sign in **with Google** and approve on `/admin`. If your admin email was a password
+   account, the first Google sign-in links it, removes the password and ends its other
+   sessions. From then on you use Google only.

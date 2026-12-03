@@ -6,7 +6,8 @@ import { normalizeMeterInput } from "../meter/meter-input"
  * so the client toast shows a sentence instead of zod's JSON.
  */
 export function parseWith<T extends z.ZodType>(schema: T) {
-  return (input: unknown): z.output<T> => {
+  // Typed by the schema's input, so callers are still checked by tsc.
+  return (input: z.input<T>): z.output<T> => {
     const result = schema.safeParse(input)
     if (!result.success) throw new Error(result.error.issues[0]?.message ?? "Invalid input")
     return result.data
@@ -19,6 +20,16 @@ export const meterNumberSchema = z
   .transform((raw) => normalizeMeterInput(raw))
   .refine((m) => m.error === null, "৮ থেকে ১১ ডিজিটের মিটার বা গ্রাহক নম্বর দিন। / Enter an 8 to 11 digit meter or customer number.")
   .transform((m) => m.digits)
+
+/**
+ * A saved meter's number as NESCO's page printed it. Unlike search input it is not
+ * normalized (favorite and delete match the stored value exactly), and its length is
+ * looser because NESCO's meter field is not proven to be 8 to 11 digits.
+ */
+export const savedMeterNumberSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{6,20}$/, "মিটার নম্বরটি সঠিক নয়। / That meter number is not valid.")
 
 export const emailSchema = z
   .string()
