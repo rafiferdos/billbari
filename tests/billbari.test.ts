@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest"
+import { describe, it, expect, vi } from "vitest"
 import { toBanglaNumber, fromBanglaNumber, formatBDT, formatUnits, formatMonthBangla } from "../src/lib/bangla"
 import { calculateNescoBill, LIFELINE_RATE } from "../src/lib/tariff-constants"
 import { generateAnalytics } from "../src/features/analytics/insights-generator"
@@ -8,6 +8,11 @@ import { PAYMENT_PLANS } from "../src/features/payments/types"
 import { APPLIANCES, HOUSEHOLD_PRESETS, calculateMonthlyUnits } from "../src/features/tariffs/appliance-data"
 import { BILL_SAVING_TIPS } from "../src/features/tariffs/bill-saving-advice"
 import { SAMPLE_PRO_SNAPSHOTS } from "../src/features/snapshots/sample-snapshots"
+
+// The payment test inserts rows; keep them off the local data/billbari.db file.
+vi.hoisted(() => {
+  process.env.TURSO_DATABASE_URL = ":memory:"
+})
 
 describe("Bangla & Currency Formatting Utilities", () => {
   it("converts english numerals to natural Bangla numerals", () => {

@@ -6,6 +6,16 @@
       "runtimeExecutable": "pnpm",
       "runtimeArgs": ["dev"],
       "port": 3000
+    },
+    {
+      "name": "billbari-dev-local-db",
+      "runtimeExecutable": "pwsh",
+      "runtimeArgs": [
+        "-NoProfile",
+        "-Command",
+        "$env:TURSO_DATABASE_URL=''; $env:TURSO_AUTH_TOKEN=''; $env:BKASH_PERSONAL_NUMBER='01700000000'; $env:ADMIN_EMAILS='l1-admin@example.test'; pnpm exec vite dev --port 3100"
+      ],
+      "port": 3100
     }
   ]
 }
